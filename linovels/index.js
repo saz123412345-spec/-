@@ -10,13 +10,13 @@ function html(text) {
   return new DOMParser().parseFromString(text, "text/html");
 }
 function clean(value) {
-  return (value || "").replace(/\\s+/g, " ").trim();
+  return (value || "").replace(/\s+/g, " ").trim();
 }
 function abs(value, base = BASE) {
   try { return new URL(value, base).href; } catch { return ""; }
 }
 function adultText(value) {
-  return /(?:\\+\\s*18|18\\s*\\+|للبالغين|محتوى\\s*ناضج|للكبار\\s*فقط)/i.test(value || "");
+  return /(?:\+\s*18|18\s*\+|للبالغين|محتوى\s*ناضج|للكبار\s*فقط)/i.test(value || "");
 }
 function isNovelUrl(value, base = BASE) {
   const url = abs(value, base);
@@ -41,9 +41,9 @@ function imageOf(node) {
   if (!img) return "";
   const src = img.getAttribute("data-src") || img.getAttribute("data-lazy-src") ||
     img.getAttribute("data-original") || img.getAttribute("src");
-  if (src && !/^data:image\\//i.test(src)) return src;
+  if (src && !/^data:image\//i.test(src)) return src;
   const srcset = img.getAttribute("data-srcset") || img.getAttribute("srcset");
-  if (srcset) return srcset.split(",")[0].trim().split(/\\s+/)[0];
+  if (srcset) return srcset.split(",")[0].trim().split(/\s+/)[0];
   return "";
 }
 function titleOfNovel(anchor, root) {
@@ -55,7 +55,7 @@ function titleOfNovel(anchor, root) {
     anchor.getAttribute("title"),
     anchor.getAttribute("aria-label")
   ].map(clean).filter(Boolean);
-  return values.find(v => v.length > 2 && !/^(رائجة|مستمرة|مكتملة|جديدة|\\+18)$/i.test(v)) || "";
+  return values.find(v => v.length > 2 && !/^(رائجة|مستمرة|مكتملة|جديدة|\+18)$/i.test(v)) || "";
 }
 function parseNovelCards(doc, base = BASE) {
   const found = new Map();
@@ -152,7 +152,7 @@ function parseNovel(doc, url) {
 export default function createSource(host) {
   return {
     canHandle(url) {
-      try { return /(^|\\.)linovels\\.com$/i.test(new URL(url).hostname); }
+      try { return /(^|\.)linovels\.com$/i.test(new URL(url).hostname); }
       catch { return false; }
     },
     async getHomeSections() {
