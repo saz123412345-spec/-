@@ -53,7 +53,8 @@ function titleOfNovel(anchor, root) {
     heading?.textContent,
     img?.getAttribute("alt"),
     anchor.getAttribute("title"),
-    anchor.getAttribute("aria-label")
+    anchor.getAttribute("aria-label"),
+    anchor.textContent
   ].map(clean).filter(Boolean);
   return values.find(v => v.length > 2 && !/^(رائجة|مستمرة|مكتملة|جديدة|\+18)$/i.test(v)) || "";
 }
@@ -64,15 +65,11 @@ function parseNovelCards(doc, base = BASE) {
     if (!isNovelUrl(href, base)) continue;
     const url = abs(href, base);
     const root = cardRoot(a);
-    const image = imageOf(a) || imageOf(root);
-    if (!image) continue;
-    const title = titleOfNovel(a, root);
+    const title = titleOfNovel(a, root) || clean(a.textContent);
     if (!title || title.length > 180) continue;
     const context = clean(root?.textContent || a.textContent);
     if (adultText(title) || adultText(context)) continue;
-    const coverUrl = abs(image, base);
-    if (!coverUrl) continue;
-    const card = { url, title, coverUrl };
+    const card = { url, title };
     if (!found.has(url)) found.set(url, card);
   }
   return [...found.values()];
@@ -159,9 +156,12 @@ export default function createSource(host) {
     async getHomeSections() {
       const response = await host.fetch(BASE + "/");
       if (response.status >= 400) throw new Error(ID + ": تعذّر تحميل الصفحة الرئيسية (" + response.status + ").");
-      const sections = parseHomeSections(html(response.text));
-      if (!sections.length) throw new Error(ID + ": لم أجد روايات ذات أغلفة في استجابة الموقع.");
-      return sections.slice(0, 6);
+      const doc = html(response.text);
+      const latestHeading = [...doc.querySelectorAll("h2, h3")].find(h => /أحدث الروايات/.test(clean(h.textContent)));
+      let cards = latestHeading ? sectionCards(latestHeading) : [];
+      if (!cards.length) cards = parseNovelCards(doc).slice(0, 40);
+      if (!cards.length) throw new Error(ID + ": لم أجد أسماء روايات في استجابة الموقع.");
+      return [{ id: "novels", title: "Novels", cards: cards.slice(0, 40) }];
     },
     async search(query, page = 1) {
       const q = clean(query);
