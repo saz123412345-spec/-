@@ -5,13 +5,13 @@ function html(text) {
   return new DOMParser().parseFromString(text, "text/html");
 }
 function clean(value) {
-  return (value || "").replace(/\\s+/g, " ").trim();
+  return (value || "").replace(/\s+/g, " ").trim();
 }
 function abs(value, base = BASE) {
   try { return new URL(value, base).href; } catch { return ""; }
 }
 function adultText(value) {
-  return /(?:\\+\\s*18|18\\s*\\+|للبالغين|محتوى\\s*ناضج|للكبار\\s*فقط)/i.test(value || "");
+  return /(?:\+\s*18|18\s*\+|للبالغين|محتوى\s*ناضج|للكبار\s*فقط)/i.test(value || "");
 }
 function titleOf(node) {
   return clean(node?.textContent) || clean(node?.getAttribute?.("title")) ||
@@ -27,7 +27,7 @@ function parseCards(doc, base = BASE) {
     const url = abs(a.getAttribute("href"), base);
     if (!url || new URL(url).origin !== BASE) continue;
     const path = new URL(url).pathname;
-    if (path === "/" || /chapter|\\/page\\/|category|tag|author|\\/search/i.test(path)) continue;
+    if (path === "/" || /chapter|\/page\/|category|tag|author|\/search/i.test(path)) continue;
     if (path.split("/").filter(Boolean).length > 2) continue;
     const root = cardRoot(a);
     const img = root?.querySelector("img");
