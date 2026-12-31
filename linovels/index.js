@@ -1,5 +1,10 @@
 const BASE = "https://linovels.com";
 const ID = "linovels";
+const SECTION_NAMES = [
+  { id: "popular", match: /الأكثر شعبية/, title: "الأكثر شعبية" },
+  { id: "latest", match: /أحدث الروايات/, title: "أحدث الروايات" },
+  { id: "top-rated", match: /أعلى الروايات تقييماً|أعلى الروايات تقييمًا/, title: "أعلى الروايات تقييماً" }
+];
 
 function html(text) {
   return new DOMParser().parseFromString(text, "text/html");
@@ -13,49 +18,92 @@ function abs(value, base = BASE) {
 function adultText(value) {
   return /(?:\+\s*18|18\s*\+|للبالغين|محتوى\s*ناضج|للكبار\s*فقط)/i.test(value || "");
 }
-function titleOf(node) {
-  return clean(node?.textContent) || clean(node?.getAttribute?.("title")) ||
-    clean(node?.getAttribute?.("aria-label")) || clean(node?.querySelector?.("img")?.alt);
+function isNovelUrl(value, base = BASE) {
+  const url = abs(value, base);
+  if (!url) return false;
+  try {
+    const u = new URL(url);
+    if (u.origin !== BASE || u.search || u.hash) return false;
+    const parts = u.pathname.split("/").filter(Boolean);
+    if (parts.length !== 1) return false;
+    const slug = parts[0].toLowerCase();
+    if (/^(category|tag|author|search|page|chapter|login|register|store|support|about|contact|privacy|terms|community|random|feed|wp-admin)$/i.test(slug)) return false;
+    if (/(?:chapter|الفصل|فصل|category|tag|author|search|page)/i.test(slug)) return false;
+    return true;
+  } catch { return false; }
 }
 function cardRoot(anchor) {
-  return anchor.closest("article, .novel-card, .book-card, .manga, .item, .card") ||
+  return anchor.closest("article, .novel-card, .book-card, .manga, .item, .card, [class*='novel'], [class*='book']") ||
     anchor.parentElement?.parentElement?.parentElement || anchor.parentElement;
 }
-function parseCards(doc, base = BASE) {
+function imageOf(node) {
+  const img = node?.querySelector?.("img");
+  if (!img) return "";
+  const src = img.getAttribute("data-src") || img.getAttribute("data-lazy-src") ||
+    img.getAttribute("data-original") || img.getAttribute("src");
+  if (src && !/^data:image\//i.test(src)) return src;
+  const srcset = img.getAttribute("data-srcset") || img.getAttribute("srcset");
+  if (srcset) return srcset.split(",")[0].trim().split(/\s+/)[0];
+  return "";
+}
+function titleOfNovel(anchor, root) {
+  const img = root?.querySelector?.("img");
+  const heading = root?.querySelector?.("h2, h3, h4, .title, [class*='title']");
+  const values = [
+    heading?.textContent,
+    img?.getAttribute("alt"),
+    anchor.getAttribute("title"),
+    anchor.getAttribute("aria-label")
+  ].map(clean).filter(Boolean);
+  return values.find(v => v.length > 2 && !/^(رائجة|مستمرة|مكتملة|جديدة|\+18)$/i.test(v)) || "";
+}
+function parseNovelCards(doc, base = BASE) {
   const found = new Map();
-  for (const a of doc.querySelectorAll('a[href]')) {
-    const url = abs(a.getAttribute("href"), base);
-    if (!url || new URL(url).origin !== BASE) continue;
-    const path = new URL(url).pathname;
-    if (path === "/" || /chapter|\/page\/|category|tag|author|\/search/i.test(path)) continue;
-    if (path.split("/").filter(Boolean).length > 2) continue;
+  for (const a of doc.querySelectorAll("a[href]")) {
+    const href = a.getAttribute("href");
+    if (!isNovelUrl(href, base)) continue;
+    const url = abs(href, base);
     const root = cardRoot(a);
-    const img = root?.querySelector("img");
-    const title = titleOf(a) || clean(img?.alt);
-    if (!title || title.length < 2 || title.length > 180) continue;
-    const context = clean(root?.textContent);
-    if (adultText(context) || adultText(title)) continue;
-    const image = img?.getAttribute("data-src") || img?.getAttribute("data-lazy-src") || img?.getAttribute("src");
-    const previous = found.get(url);
-    const card = {
-      url, title,
-      ...(image ? { coverUrl: abs(image, base) } : {}),
-      ...(context && context !== title ? { subtitle: context.slice(0, 140) } : {})
-    };
-    if (!previous || (!previous.coverUrl && card.coverUrl)) found.set(url, card);
+    const image = imageOf(a) || imageOf(root);
+    if (!image) continue;
+    const title = titleOfNovel(a, root);
+    if (!title || title.length > 180) continue;
+    const context = clean(root?.textContent || a.textContent);
+    if (adultText(title) || adultText(context)) continue;
+    const coverUrl = abs(image, base);
+    if (!coverUrl) continue;
+    const card = { url, title, coverUrl };
+    if (!found.has(url)) found.set(url, card);
   }
   return [...found.values()];
 }
-function headingSections(doc) {
+function sectionCards(heading) {
+  let node = heading.parentElement;
+  let best = [];
+  for (let depth = 0; depth < 6 && node; depth++, node = node.parentElement) {
+    const cards = parseNovelCards(node);
+    if (cards.length > best.length) best = cards;
+    if (cards.length >= 2) break;
+    if (node.tagName === "BODY") break;
+  }
+  return best;
+}
+function parseHomeSections(doc) {
   const sections = [];
-  const headings = [...doc.querySelectorAll("h2, h3")];
-  for (const heading of headings) {
-    const title = clean(heading.textContent);
-    if (!title) continue;
-    let node = heading.parentElement;
-    for (let i = 0; i < 3 && node && !node.querySelector("a[href]"); i++) node = node.parentElement;
-    const cards = node ? parseCards(node) : [];
-    if (cards.length) sections.push({ id: "section-" + sections.length, title, cards: cards.slice(0, 30) });
+  for (const heading of doc.querySelectorAll("h2, h3")) {
+    const headingText = clean(heading.textContent);
+    const match = SECTION_NAMES.find(item => item.match.test(headingText));
+    if (!match) continue;
+    const cards = sectionCards(heading);
+    if (cards.length) sections.push({
+      id: match.id,
+      title: match.title,
+      cards: cards.slice(0, 40)
+    });
+  }
+  if (!sections.length) {
+    const cards = parseNovelCards(doc).slice(0, 40);
+    if (cards.length) sections.push({ id: "novels", title: "الروايات", cards });
   }
   return sections;
 }
@@ -67,10 +115,10 @@ function getImage(doc) {
 function getChapterLinks(doc, base) {
   const items = [];
   const seen = new Set();
-  for (const a of doc.querySelectorAll('a[href]')) {
+  for (const a of doc.querySelectorAll("a[href]")) {
     const url = abs(a.getAttribute("href"), base);
     if (!url || new URL(url).origin !== BASE) continue;
-    const label = titleOf(a);
+    const label = clean(a.textContent) || clean(a.getAttribute("title"));
     const path = new URL(url).pathname;
     if (!label || adultText(label) || !/(?:chapter|الفصل|فصل)/i.test(path + " " + label)) continue;
     if (seen.has(url)) continue;
@@ -82,8 +130,6 @@ function getChapterLinks(doc, base) {
 function parseNovel(doc, url) {
   const title = clean(doc.querySelector("h1")?.textContent) ||
     clean(doc.querySelector('meta[property="og:title"]')?.content) || "رواية بلا عنوان";
-  const header = doc.querySelector("main, article, .novel, .book, body");
-  const headerText = clean(header?.textContent || "");
   if (adultText(clean(doc.querySelector("h1")?.parentElement?.parentElement?.textContent))) {
     throw new Error(ID + ": هذا العنوان مقيّد بالعمر ولا يمكن عرضه.");
   }
@@ -103,42 +149,114 @@ function parseNovel(doc, url) {
   };
 }
 
+
+const RENDER_CARDS_SCRIPT = `
+  const clean = value => (value || "").replace(/\\s+/g, " ").trim();
+  const abs = value => { try { return new URL(value, location.href).href; } catch { return ""; } };
+  const adult = value => /(?:\\+\\s*18|18\\s*\\+|للبالغين|محتوى\\s*ناضج|للكبار\\s*فقط)/i.test(value || "");
+  const isNovel = value => {
+    try {
+      const u = new URL(value, location.href);
+      if (u.origin !== "https://linovels.com" || u.search || u.hash) return false;
+      const p = u.pathname.split("/").filter(Boolean);
+      if (p.length !== 1) return false;
+      return !/^(category|tag|author|search|page|chapter|login|register|store|support|about|contact|privacy|terms|community|random|feed|wp-admin)$/i.test(p[0]) &&
+        !/(chapter|الفصل|فصل|category|tag|author|search|page)/i.test(p[0]);
+    } catch { return false; }
+  };
+  const titleFrom = (a, root, img, href) => {
+    const h = root && root.querySelector("h2,h3,h4,.title,[class*='title']");
+    let title = clean(h && h.textContent) || clean(img && img.getAttribute("alt")) ||
+      clean(a.getAttribute("title")) || clean(a.getAttribute("aria-label"));
+    if (!title || /^(رائجة|مستمرة|مكتملة|جديدة|\\+18)$/i.test(title)) {
+      try {
+        const slug = new URL(href).pathname.split("/").filter(Boolean).pop();
+        title = decodeURIComponent(slug || "").replace(/[-_]+/g, " ").trim();
+      } catch {}
+    }
+    return title;
+  };
+  const cardFor = a => {
+    const href = abs(a.getAttribute("href"));
+    if (!href || !isNovel(href)) return null;
+    const root = a.closest("article,.novel-card,.book-card,.manga,.item,.card,[class*='novel'],[class*='book']") ||
+      a.parentElement?.parentElement?.parentElement || a.parentElement;
+    const img = a.querySelector("img") || (root && root.querySelector("img"));
+    if (!img) return null;
+    const raw = img.getAttribute("data-src") || img.getAttribute("data-lazy-src") ||
+      img.getAttribute("data-original") || img.getAttribute("data-srcset") ||
+      img.getAttribute("src") || img.getAttribute("srcset") || "";
+    const coverUrl = abs(raw.split(",")[0].trim().split(/\\s+/)[0]);
+    if (!coverUrl || /^data:/i.test(coverUrl)) return null;
+    const title = titleFrom(a, root, img, href);
+    const context = clean((root && root.textContent) || a.textContent) + " " +
+      clean(img.getAttribute("alt")) + " " + title;
+    if (!title || title.length > 180 || adult(context)) return null;
+    return { url: href, title, coverUrl };
+  };
+  const cardsIn = node => {
+    const out = new Map();
+    if (!node) return [];
+    for (const a of node.querySelectorAll("a[href]")) {
+      const card = cardFor(a);
+      if (card && !out.has(card.url)) out.set(card.url, card);
+    }
+    return [...out.values()];
+  };
+  const headingText = node => clean(node.textContent);
+  const names = [
+    { id: "popular", re: /الأكثر شعبية/, title: "الأكثر شعبية" },
+    { id: "latest", re: /أحدث الروايات/, title: "أحدث الروايات" },
+    { id: "top-rated", re: /أعلى الروايات تقييماً|أعلى الروايات تقييمًا/, title: "أعلى الروايات تقييماً" }
+  ];
+  const sections = [];
+  for (const h of document.querySelectorAll("h2,h3")) {
+    const label = headingText(h);
+    const spec = names.find(x => x.re.test(label));
+    if (!spec) continue;
+    let node = h.parentElement, best = [];
+    for (let depth = 0; depth < 7 && node; depth++, node = node.parentElement) {
+      const cards = cardsIn(node);
+      if (cards.length > best.length) best = cards;
+      if (cards.length >= 2 || node.tagName === "BODY") break;
+    }
+    if (best.length) sections.push({ id: spec.id, title: spec.title, cards: best.slice(0, 40) });
+  }
+  if (!sections.length) {
+    const cards = cardsIn(document).slice(0, 40);
+    if (cards.length) sections.push({ id: "novels", title: "الروايات", cards });
+  }
+  return sections;
+`;
+
 export default function createSource(host) {
   return {
     canHandle(url) {
-      try { return new URL(url).hostname === "linovels.com" || new URL(url).hostname === "www.linovels.com"; }
+      try { return /(^|\.)linovels\.com$/i.test(new URL(url).hostname); }
       catch { return false; }
     },
     async getHomeSections() {
-      const response = await host.fetch(BASE + "/");
-      if (response.status >= 400) throw new Error(ID + ": تعذّر تحميل الصفحة الرئيسية (" + response.status + ").");
-      const doc = html(response.text);
-      let sections = headingSections(doc);
-      if (!sections.length) {
-        const cards = parseCards(doc).slice(0, 30);
-        if (cards.length) sections = [{ id: "latest", title: "أحدث الروايات", cards }];
-      }
-      if (!sections.length) throw new Error(ID + ": لم أجد قوائم الروايات في الصفحة الرئيسية.");
-      return sections.slice(0, 8);
+      const sections = await host.renderAndExtract(BASE + "/", {
+        waitForSelector: "h2",
+        timeoutMs: 25000,
+        script: RENDER_CARDS_SCRIPT
+      });
+      if (!Array.isArray(sections) || !sections.length) throw new Error(ID + ": لم أجد بطاقات الروايات بعد تحميل الصفحة التفاعلية.");
+      return sections.slice(0, 6);
     },
     async search(query, page = 1) {
       const q = clean(query);
       const p = Math.max(1, Number(page) || 1);
       if (!q) return { cards: [], hasMore: false, query: q, page: p };
-      const candidates = [
-        BASE + "/?s=" + encodeURIComponent(q) + "&page=" + p,
-        BASE + "/search?q=" + encodeURIComponent(q) + "&page=" + p,
-        BASE + "/?query=" + encodeURIComponent(q) + "&page=" + p
-      ];
-      let doc, cards = [];
-      for (const url of candidates) {
-        const response = await host.fetch(url);
-        if (response.status >= 400) continue;
-        const parsed = html(response.text);
-        const next = parseCards(parsed, url);
-        if (next.length) { doc = parsed; cards = next; break; }
-      }
-      return { cards: cards.slice(0, 40), hasMore: false, query: q, page: p };
+      const url = BASE + "/?s=" + encodeURIComponent(q) + (p > 1 ? "&paged=" + p : "");
+      const cards = await host.renderAndExtract(url, {
+        waitForPredicate: "document.readyState === 'complete'",
+        timeoutMs: 25000,
+        script: RENDER_CARDS_SCRIPT
+      });
+      const all = Array.isArray(cards) ? cards.flatMap(section => section.cards || []) : [];
+      const unique = [...new Map(all.map(card => [card.url, card])).values()];
+      return { cards: unique.slice(0, 50), hasMore: false, query: q, page: p };
     },
     async getNovel(url) {
       const response = await host.fetch(url);
