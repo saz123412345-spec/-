@@ -55,8 +55,8 @@ function titleOfNovel(anchor, root) {
     anchor.getAttribute("title"),
     anchor.getAttribute("aria-label"),
     anchor.textContent
-  ].map(clean).filter(Boolean);
-  return values.find(v => v.length > 2 && !/^(رائجة|مستمرة|مكتملة|جديدة|\+18)$/i.test(v)) || "";
+  ].map(v => clean(v.replace(/(?:رائجة|مستمرة|مكتملة|جديدة|\+\s*18|18\s*\+)/gi, " "))).filter(Boolean);
+  return values.find(v => v.length > 2 && !/[\u0600-\u06FF]/.test(v)) || "";
 }
 function parseNovelCards(doc, base = BASE) {
   const found = new Map();
