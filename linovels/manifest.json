@@ -1,0 +1,14 @@
+{
+  "id": "linovels",
+  "name": "مملكة الروايات",
+  "version": "0.1.0",
+  "apiVersion": 1,
+  "language": "ar",
+  "baseUrl": "https://linovels.com",
+  "icon": "icon.png",
+  "description": {
+    "en": "Arabic web and light novels from Linovels. Age-restricted titles are excluded.",
+    "ar": "روايات الويب والروايات الخفيفة العربية من مملكة الروايات، مع استبعاد العناوين المقيّدة بالعمر."
+  },
+  "author": "Riwaq community"
+}
