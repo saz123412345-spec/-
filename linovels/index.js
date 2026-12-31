@@ -149,6 +149,86 @@ function parseNovel(doc, url) {
   };
 }
 
+
+const RENDER_CARDS_SCRIPT = `
+  const clean = value => (value || "").replace(/\\s+/g, " ").trim();
+  const abs = value => { try { return new URL(value, location.href).href; } catch { return ""; } };
+  const adult = value => /(?:\\+\\s*18|18\\s*\\+|للبالغين|محتوى\\s*ناضج|للكبار\\s*فقط)/i.test(value || "");
+  const isNovel = value => {
+    try {
+      const u = new URL(value, location.href);
+      if (u.origin !== "https://linovels.com" || u.search || u.hash) return false;
+      const p = u.pathname.split("/").filter(Boolean);
+      if (p.length !== 1) return false;
+      return !/^(category|tag|author|search|page|chapter|login|register|store|support|about|contact|privacy|terms|community|random|feed|wp-admin)$/i.test(p[0]) &&
+        !/(chapter|الفصل|فصل|category|tag|author|search|page)/i.test(p[0]);
+    } catch { return false; }
+  };
+  const titleFrom = (a, root, img, href) => {
+    const h = root && root.querySelector("h2,h3,h4,.title,[class*='title']");
+    let title = clean(h && h.textContent) || clean(img && img.getAttribute("alt")) ||
+      clean(a.getAttribute("title")) || clean(a.getAttribute("aria-label"));
+    if (!title || /^(رائجة|مستمرة|مكتملة|جديدة|\\+18)$/i.test(title)) {
+      try {
+        const slug = new URL(href).pathname.split("/").filter(Boolean).pop();
+        title = decodeURIComponent(slug || "").replace(/[-_]+/g, " ").trim();
+      } catch {}
+    }
+    return title;
+  };
+  const cardFor = a => {
+    const href = abs(a.getAttribute("href"));
+    if (!href || !isNovel(href)) return null;
+    const root = a.closest("article,.novel-card,.book-card,.manga,.item,.card,[class*='novel'],[class*='book']") ||
+      a.parentElement?.parentElement?.parentElement || a.parentElement;
+    const img = a.querySelector("img") || (root && root.querySelector("img"));
+    if (!img) return null;
+    const raw = img.getAttribute("data-src") || img.getAttribute("data-lazy-src") ||
+      img.getAttribute("data-original") || img.getAttribute("data-srcset") ||
+      img.getAttribute("src") || img.getAttribute("srcset") || "";
+    const coverUrl = abs(raw.split(",")[0].trim().split(/\\s+/)[0]);
+    if (!coverUrl || /^data:/i.test(coverUrl)) return null;
+    const title = titleFrom(a, root, img, href);
+    const context = clean((root && root.textContent) || a.textContent) + " " +
+      clean(img.getAttribute("alt")) + " " + title;
+    if (!title || title.length > 180 || adult(context)) return null;
+    return { url: href, title, coverUrl };
+  };
+  const cardsIn = node => {
+    const out = new Map();
+    if (!node) return [];
+    for (const a of node.querySelectorAll("a[href]")) {
+      const card = cardFor(a);
+      if (card && !out.has(card.url)) out.set(card.url, card);
+    }
+    return [...out.values()];
+  };
+  const headingText = node => clean(node.textContent);
+  const names = [
+    { id: "popular", re: /الأكثر شعبية/, title: "الأكثر شعبية" },
+    { id: "latest", re: /أحدث الروايات/, title: "أحدث الروايات" },
+    { id: "top-rated", re: /أعلى الروايات تقييماً|أعلى الروايات تقييمًا/, title: "أعلى الروايات تقييماً" }
+  ];
+  const sections = [];
+  for (const h of document.querySelectorAll("h2,h3")) {
+    const label = headingText(h);
+    const spec = names.find(x => x.re.test(label));
+    if (!spec) continue;
+    let node = h.parentElement, best = [];
+    for (let depth = 0; depth < 7 && node; depth++, node = node.parentElement) {
+      const cards = cardsIn(node);
+      if (cards.length > best.length) best = cards;
+      if (cards.length >= 2 || node.tagName === "BODY") break;
+    }
+    if (best.length) sections.push({ id: spec.id, title: spec.title, cards: best.slice(0, 40) });
+  }
+  if (!sections.length) {
+    const cards = cardsIn(document).slice(0, 40);
+    if (cards.length) sections.push({ id: "novels", title: "الروايات", cards });
+  }
+  return sections;
+`;
+
 export default function createSource(host) {
   return {
     canHandle(url) {
@@ -156,29 +236,27 @@ export default function createSource(host) {
       catch { return false; }
     },
     async getHomeSections() {
-      const response = await host.fetch(BASE + "/");
-      if (response.status >= 400) throw new Error(ID + ": تعذّر تحميل الصفحة الرئيسية (" + response.status + ").");
-      const sections = parseHomeSections(html(response.text));
-      if (!sections.length) throw new Error(ID + ": لم أجد روايات ذات أغلفة في الصفحة الرئيسية.");
+      const sections = await host.renderAndExtract(BASE + "/", {
+        waitForSelector: "h2",
+        timeoutMs: 25000,
+        script: RENDER_CARDS_SCRIPT
+      });
+      if (!Array.isArray(sections) || !sections.length) throw new Error(ID + ": لم أجد بطاقات الروايات بعد تحميل الصفحة التفاعلية.");
       return sections.slice(0, 6);
     },
     async search(query, page = 1) {
       const q = clean(query);
       const p = Math.max(1, Number(page) || 1);
       if (!q) return { cards: [], hasMore: false, query: q, page: p };
-      // Keep Arabic query text intact; Linovels accepts it through its site search.
-      const candidates = [
-        BASE + "/?s=" + encodeURIComponent(q) + "&post_type=novel" + (p > 1 ? "&paged=" + p : ""),
-        BASE + "/?s=" + encodeURIComponent(q) + (p > 1 ? "&paged=" + p : ""),
-        BASE + "/search/" + encodeURIComponent(q) + "/"
-      ];
-      for (const url of candidates) {
-        const response = await host.fetch(url);
-        if (response.status >= 400) continue;
-        const cards = parseNovelCards(html(response.text), url);
-        if (cards.length) return { cards: cards.slice(0, 50), hasMore: false, query: q, page: p };
-      }
-      return { cards: [], hasMore: false, query: q, page: p };
+      const url = BASE + "/?s=" + encodeURIComponent(q) + (p > 1 ? "&paged=" + p : "");
+      const cards = await host.renderAndExtract(url, {
+        waitForPredicate: "document.readyState === 'complete'",
+        timeoutMs: 25000,
+        script: RENDER_CARDS_SCRIPT
+      });
+      const all = Array.isArray(cards) ? cards.flatMap(section => section.cards || []) : [];
+      const unique = [...new Map(all.map(card => [card.url, card])).values()];
+      return { cards: unique.slice(0, 50), hasMore: false, query: q, page: p };
     },
     async getNovel(url) {
       const response = await host.fetch(url);
